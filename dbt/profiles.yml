@@ -1,0 +1,39 @@
+# ============================================================
+# dbt Profiles — Databricks Unity Catalog
+# ============================================================
+# NEVER commit real tokens here. Use environment variables.
+# In CI/CD: inject DATABRICKS_TOKEN via Azure DevOps secret vars.
+# In local dev: set via .env file (git-ignored).
+# ============================================================
+
+lakehouse:
+  target: "{{ env_var('DBT_TARGET', 'dev') }}"
+
+  outputs:
+
+    dev:
+      type: databricks
+      catalog:     "{{ env_var('DBT_CATALOG', 'lakehouse_dev') }}"
+      schema:      silver
+      host:        "{{ env_var('DATABRICKS_HOST') }}"
+      http_path:   "{{ env_var('DATABRICKS_HTTP_PATH') }}"
+      token:       "{{ env_var('DATABRICKS_TOKEN') }}"
+      threads: 4
+
+    uat:
+      type: databricks
+      catalog:     "{{ env_var('DBT_CATALOG', 'lakehouse_uat') }}"
+      schema:      silver
+      host:        "{{ env_var('DATABRICKS_HOST') }}"
+      http_path:   "{{ env_var('DATABRICKS_HTTP_PATH') }}"
+      token:       "{{ env_var('DATABRICKS_TOKEN') }}"
+      threads: 4
+
+    prod:
+      type: databricks
+      catalog:     "{{ env_var('DBT_CATALOG', 'lakehouse_prod') }}"
+      schema:      silver
+      host:        "{{ env_var('DATABRICKS_HOST') }}"
+      http_path:   "{{ env_var('DATABRICKS_HTTP_PATH') }}"
+      token:       "{{ env_var('DATABRICKS_TOKEN') }}"
+      threads: 8

@@ -1,0 +1,66 @@
+# ============================================================
+# dbt Sources — Silver Layer (DLT APPLY CHANGES output)
+# ============================================================
+# These are the silver Delta tables produced by the DLT pipeline.
+# Referenced in dbt models as: {{ source('silver', 'orders') }}
+# ============================================================
+
+version: 2
+
+sources:
+  - name: silver
+    catalog: "{{ var('catalog') }}"
+    schema: silver
+    description: "Silver layer tables — CDC-merged from Bronze via DLT APPLY CHANGES"
+
+    tables:
+      - name: orders
+        description: "Order master data — SCD1 merged from bronze.orders_raw"
+        columns:
+          - name: order_id
+            description: "Unique order identifier"
+            tests:
+              - not_null
+              - unique
+          - name: customer_id
+            tests:
+              - not_null
+          - name: order_date
+            tests:
+              - not_null
+          - name: status
+            tests:
+              - accepted_values:
+                  values: ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled']
+          - name: _ingestion_timestamp
+            tests:
+              - not_null
+
+      - name: customers
+        description: "Customer master data"
+        columns:
+          - name: customer_id
+            tests:
+              - not_null
+              - unique
+          - name: email
+            tests:
+              - not_null
+
+      - name: products
+        description: "Product catalogue"
+        columns:
+          - name: product_id
+            tests:
+              - not_null
+              - unique
+
+      - name: order_items
+        description: "Order line items"
+        columns:
+          - name: order_id
+            tests:
+              - not_null
+          - name: line_item_id
+            tests:
+              - not_null

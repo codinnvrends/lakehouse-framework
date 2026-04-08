@@ -1,0 +1,131 @@
+# ============================================================
+# Databricks Workflow — Silver + Gold Pipeline
+# ============================================================
+# Registered as a DAB job resource.
+# Execution order:
+#   1. Trigger DLT silver pipeline (wait for completion)
+#   2. dbt run silver models
+#   3. dbt test silver models
+#   4. dbt run gold models       (depends on step 2 success)
+#   5. dbt test gold models      (depends on step 4 success)
+#   6. OPTIMIZE Delta tables     (depends on step 4 success)
+# ============================================================
+
+resources:
+  jobs:
+    silver_gold_pipeline:
+      name: "lakehouse-silver-gold-${var.env}"
+
+      schedule:
+        quartz_cron_expression: "0 0 3 * * ?"   # 03:00 UTC daily
+        timezone_id: "UTC"
+        pause_status: ${if var.env == "prod", "UNPAUSED", "PAUSED"}
+
+      email_notifications:
+        on_failure:
+          - "${var.alert_email}"
+        on_success:
+          - "${var.alert_email}"
+        no_alert_for_skipped_runs: true
+
+      max_concurrent_runs: 1
+
+      tasks:
+
+        # ── Task 1: Refresh Silver (DLT pipeline) ───────────────────
+        - task_key: run_silver_dlt
+          description: "Trigger and wait for DLT silver pipeline completion"
+          pipeline_task:
+            pipeline_id: "${resources.pipelines.silver_dlt_pipeline.id}"
+            full_refresh: false
+
+        # ── Task 2: dbt run — Silver models ─────────────────────────
+        - task_key: dbt_run_silver
+          description: "Run dbt staging models over silver Delta tables"
+          depends_on:
+            - task_key: run_silver_dlt
+          dbt_task:
+            project_directory: "dbt"
+            commands:
+              - "dbt deps"
+              - >-
+                dbt run
+                --select tag:silver
+                --target ${var.env}
+                --vars '{catalog: ${var.catalog}, env: ${var.env}}'
+            warehouse_id: "${var.sql_warehouse_id}"
+            catalog: "${var.catalog}"
+            schema: "silver"
+
+        # ── Task 3: dbt test — Silver ────────────────────────────────
+        - task_key: dbt_test_silver
+          description: "Run dbt data quality tests on silver models"
+          depends_on:
+            - task_key: dbt_run_silver
+          dbt_task:
+            project_directory: "dbt"
+            commands:
+              - >-
+                dbt test
+                --select tag:silver
+                --target ${var.env}
+                --vars '{catalog: ${var.catalog}, env: ${var.env}}'
+            warehouse_id: "${var.sql_warehouse_id}"
+            catalog: "${var.catalog}"
+            schema: "silver"
+
+        # ── Task 4: dbt run — Gold models ───────────────────────────
+        - task_key: dbt_run_gold
+          description: "Build gold fact and dimension tables"
+          depends_on:
+            - task_key: dbt_test_silver
+          dbt_task:
+            project_directory: "dbt"
+            commands:
+              - >-
+                dbt run
+                --select tag:gold
+                --target ${var.env}
+                --vars '{catalog: ${var.catalog}, env: ${var.env}}'
+            warehouse_id: "${var.sql_warehouse_id}"
+            catalog: "${var.catalog}"
+            schema: "gold"
+
+        # ── Task 5: dbt test — Gold ──────────────────────────────────
+        - task_key: dbt_test_gold
+          description: "Run dbt data quality tests on gold models"
+          depends_on:
+            - task_key: dbt_run_gold
+          dbt_task:
+            project_directory: "dbt"
+            commands:
+              - >-
+                dbt test
+                --select tag:gold
+                --target ${var.env}
+                --vars '{catalog: ${var.catalog}, env: ${var.env}}'
+            warehouse_id: "${var.sql_warehouse_id}"
+            catalog: "${var.catalog}"
+            schema: "gold"
+
+        # ── Task 6: Optimize Gold tables ─────────────────────────────
+        - task_key: optimize_gold_tables
+          description: "Run OPTIMIZE on all gold Delta tables"
+          depends_on:
+            - task_key: dbt_test_gold
+          notebook_task:
+            notebook_path: "/Workspace/Repos/lakehouse-framework/scripts/optimize_tables.py"
+            base_parameters:
+              catalog: "${var.catalog}"
+              schema:  "gold"
+              env:     "${var.env}"
+          job_cluster_key: maintenance_cluster
+
+      job_clusters:
+        - job_cluster_key: maintenance_cluster
+          new_cluster:
+            spark_version:  "14.3.x-scala2.12"
+            node_type_id:   "${var.node_type}"
+            num_workers:     1
+            spark_conf:
+              spark.databricks.delta.preview.enabled: "true"

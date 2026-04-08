@@ -1,0 +1,127 @@
+# ============================================================
+# Gold Layer — dbt Model Tests & Documentation
+# ============================================================
+# All data quality enforcement is done here via dbt tests.
+# No external DQ framework — dbt tests only (as per framework spec).
+# ============================================================
+
+version: 2
+
+models:
+
+  # ── fact_orders ──────────────────────────────────────────────────
+  - name: fact_orders
+    description: >
+      Core fact table. One row per order_id.
+      Joins orders, customers, and order_items from the silver layer.
+    columns:
+      - name: order_id
+        description: "Unique order identifier"
+        tests:
+          - not_null
+          - unique
+
+      - name: customer_id
+        description: "Foreign key to dim_customers"
+        tests:
+          - not_null
+
+      - name: order_date
+        tests:
+          - not_null
+
+      - name: status
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled']
+
+      - name: net_amount
+        tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              expression: "net_amount >= 0"
+
+      - name: line_item_count
+        tests:
+          - dbt_utils.expression_is_true:
+              expression: "line_item_count >= 0"
+
+      - name: days_to_ship
+        tests:
+          - dbt_utils.expression_is_true:
+              expression: "days_to_ship >= 0 or days_to_ship is null"
+
+      - name: days_to_deliver
+        tests:
+          - dbt_utils.expression_is_true:
+              expression: "days_to_deliver >= 0 or days_to_deliver is null"
+
+  # ── agg_orders_daily ─────────────────────────────────────────────
+  - name: agg_orders_daily
+    description: >
+      Pre-aggregated daily order metrics by country.
+      Grain: one row per (order_date, country).
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns:
+            - order_date
+            - country
+    columns:
+      - name: order_date
+        tests:
+          - not_null
+
+      - name: country
+        tests:
+          - not_null
+
+      - name: total_orders
+        tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              expression: "total_orders > 0"
+
+      - name: net_revenue
+        tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              expression: "net_revenue >= 0"
+
+      - name: cancellation_rate_pct
+        tests:
+          - dbt_utils.expression_is_true:
+              expression: "cancellation_rate_pct between 0 and 100"
+
+  # ── dim_customers ────────────────────────────────────────────────
+  - name: dim_customers
+    description: >
+      Customer dimension with enriched business attributes.
+      Grain: one row per customer_id.
+    columns:
+      - name: customer_id
+        description: "Unique customer identifier"
+        tests:
+          - not_null
+          - unique
+
+      - name: email
+        tests:
+          - not_null
+
+      - name: customer_tier
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['platinum', 'gold', 'silver', 'bronze', 'prospect']
+
+      - name: activity_status
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['active', 'at_risk', 'churned', 'new']
+
+      - name: lifetime_net_revenue
+        tests:
+          - dbt_utils.expression_is_true:
+              expression: "lifetime_net_revenue >= 0"

@@ -1,0 +1,121 @@
+# ============================================================
+# Azure DevOps Pipeline — Deploy to UAT
+# ============================================================
+# Triggers on merge to main branch (PR approved from develop).
+# Requires manual approval gate before deployment proceeds.
+# ============================================================
+
+trigger:
+  branches:
+    include:
+      - main
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  - group: lakehouse-uat-secrets
+  - name:  PYTHON_VERSION
+    value: "3.11"
+  - name:  DBT_TARGET
+    value: "uat"
+  - name:  DBT_CATALOG
+    value: "lakehouse_uat"
+
+stages:
+
+  # ── Stage 1: Validate ───────────────────────────────────────────
+  - stage: Validate
+    displayName: "Validate"
+    jobs:
+      - job: BundleValidate
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: $(PYTHON_VERSION)
+
+          - script: |
+              curl -fsSL https://raw.githubusercontent.com/databricks/setup-cli/main/install.sh | sh
+              databricks bundle validate --target uat
+            displayName: "DAB bundle validate"
+            env:
+              DATABRICKS_HOST:  $(DATABRICKS_HOST_UAT)
+              DATABRICKS_TOKEN: $(DATABRICKS_TOKEN_UAT)
+
+          - script: |
+              pip install dbt-databricks
+              cd dbt && dbt deps && dbt compile --target uat \
+                --vars '{"catalog": "lakehouse_uat", "env": "uat"}'
+            displayName: "dbt compile — uat"
+            env:
+              DATABRICKS_HOST:      $(DATABRICKS_HOST_UAT)
+              DATABRICKS_TOKEN:     $(DATABRICKS_TOKEN_UAT)
+              DATABRICKS_HTTP_PATH: $(DATABRICKS_HTTP_PATH_UAT)
+
+  # ── Stage 2: Approval Gate ──────────────────────────────────────
+  - stage: Approval
+    displayName: "Manual Approval Gate"
+    dependsOn: Validate
+    jobs:
+      - job: WaitForApproval
+        pool: server
+        steps:
+          - task: ManualValidation@0
+            inputs:
+              notifyUsers: "$(APPROVER_EMAIL)"
+              instructions: >
+                UAT deployment is ready.
+                Review the validate output above then approve to proceed.
+              onTimeout: reject
+            timeoutInMinutes: 1440    # 24-hour approval window
+
+  # ── Stage 3: Deploy ─────────────────────────────────────────────
+  - stage: DeployUAT
+    displayName: "Deploy — UAT"
+    dependsOn: Approval
+    condition: succeeded()
+    jobs:
+      - deployment: Deploy
+        displayName: "DAB bundle deploy (uat)"
+        environment: lakehouse-uat
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - task: UsePythonVersion@0
+                  inputs:
+                    versionSpec: $(PYTHON_VERSION)
+
+                - script: |
+                    curl -fsSL https://raw.githubusercontent.com/databricks/setup-cli/main/install.sh | sh
+                    databricks bundle deploy --target uat
+                  displayName: "DAB bundle deploy → uat"
+                  env:
+                    DATABRICKS_HOST:  $(DATABRICKS_HOST_UAT)
+                    DATABRICKS_TOKEN: $(DATABRICKS_TOKEN_UAT)
+
+                - script: |
+                    pip install dbt-databricks
+                    cd dbt
+                    dbt run \
+                      --target uat \
+                      --vars '{"catalog": "lakehouse_uat", "env": "uat"}'
+                    dbt test \
+                      --target uat \
+                      --vars '{"catalog": "lakehouse_uat", "env": "uat"}'
+                  displayName: "dbt run + test → uat"
+                  env:
+                    DATABRICKS_HOST:      $(DATABRICKS_HOST_UAT)
+                    DATABRICKS_TOKEN:     $(DATABRICKS_TOKEN_UAT)
+                    DATABRICKS_HTTP_PATH: $(DATABRICKS_HTTP_PATH_UAT)
+
+                - script: |
+                    cd dbt
+                    dbt docs generate \
+                      --target uat \
+                      --vars '{"catalog": "lakehouse_uat", "env": "uat"}'
+                  displayName: "Generate dbt docs"
+                  env:
+                    DATABRICKS_HOST:      $(DATABRICKS_HOST_UAT)
+                    DATABRICKS_TOKEN:     $(DATABRICKS_TOKEN_UAT)
+                    DATABRICKS_HTTP_PATH: $(DATABRICKS_HTTP_PATH_UAT)

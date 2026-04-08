@@ -1,0 +1,125 @@
+# ============================================================
+# Azure Monitor — Alert Rules (Infrastructure as Code)
+# ============================================================
+# Deploy via Azure CLI:
+#   az monitor scheduled-query create \
+#     --resource-group <rg> \
+#     --name <rule-name> \
+#     --scopes <log-analytics-workspace-id> \
+#     --condition "$(cat alert_rules.yml | yq .alerts[0].condition)"
+#
+# Or integrate into Azure DevOps pipeline using az CLI task.
+# All alerts query the Log Analytics workspace that receives
+# Databricks structured JSON logs via Diagnostic Settings.
+# ============================================================
+
+workspace_id: "<log-analytics-workspace-id>"
+resource_group: "<resource-group>"
+action_group_id: "<action-group-id>"   # Pre-created action group (email + Teams)
+
+alerts:
+
+  # ── 1. Pipeline failure alert ──────────────────────────────────
+  - name: "lakehouse-pipeline-failure"
+    description: "Fires when any pipeline run logs a FAILED status"
+    severity: 2                          # 0=Critical, 1=Error, 2=Warning
+    frequency_minutes: 5
+    window_minutes: 10
+    query: |
+      AppTraces
+      | where Message has "\"level\": \"FAILED\""
+        or Message has "\"status\": \"FAILED\""
+      | extend log = parse_json(Message)
+      | project
+          TimeGenerated,
+          pipeline    = tostring(log.pipeline),
+          env         = tostring(log.env),
+          table       = tostring(log.table),
+          run_id      = tostring(log.run_id),
+          error       = tostring(log.error)
+      | where env in ("uat", "prod")
+    threshold:
+      operator: GreaterThan
+      value: 0
+    action_group_id: "${action_group_id}"
+
+  # ── 2. dbt test failure alert ───────────────────────────────────
+  - name: "lakehouse-dbt-test-failure"
+    description: "Fires when dbt data quality tests fail in UAT or Prod"
+    severity: 1
+    frequency_minutes: 5
+    window_minutes: 15
+    query: |
+      AppTraces
+      | where Message has "dbt test" and Message has "ERROR"
+      | extend log = parse_json(Message)
+      | project
+          TimeGenerated,
+          pipeline = tostring(log.pipeline),
+          env      = tostring(log.env),
+          message  = tostring(log.message)
+      | where env in ("uat", "prod")
+    threshold:
+      operator: GreaterThan
+      value: 0
+    action_group_id: "${action_group_id}"
+
+  # ── 3. Long-running pipeline alert ─────────────────────────────
+  - name: "lakehouse-pipeline-slow"
+    description: "Fires when a pipeline run exceeds the SLA threshold"
+    severity: 3
+    frequency_minutes: 15
+    window_minutes: 60
+    query: |
+      let threshold_secs = 3600;         // 1-hour SLA
+      AppTraces
+      | where Message has "Pipeline run completed"
+      | extend log = parse_json(Message)
+      | extend duration = toint(log.duration_secs)
+      | where duration > threshold_secs
+      | project
+          TimeGenerated,
+          pipeline     = tostring(log.pipeline),
+          env          = tostring(log.env),
+          duration_min = duration / 60
+    threshold:
+      operator: GreaterThan
+      value: 0
+    action_group_id: "${action_group_id}"
+
+  # ── 4. Gold table staleness alert ───────────────────────────────
+  - name: "lakehouse-gold-staleness"
+    description: "Fires if gold tables have not been refreshed within 26 hours"
+    severity: 1
+    frequency_minutes: 60
+    window_minutes: 1560                 # 26 hours
+    query: |
+      AppTraces
+      | where Message has "\"layer\": \"gold\""
+        and Message has "\"status\": \"SUCCESS\""
+      | extend log = parse_json(Message)
+      | summarize last_success = max(TimeGenerated) by env = tostring(log.env)
+      | where env == "prod"
+        and last_success < ago(26h)
+    threshold:
+      operator: GreaterThan
+      value: 0
+    action_group_id: "${action_group_id}"
+
+  # ── 5. High cancellation rate anomaly ───────────────────────────
+  - name: "lakehouse-high-cancellation-rate"
+    description: "Fires when daily cancellation rate exceeds 20% in prod gold"
+    severity: 2
+    frequency_minutes: 60
+    window_minutes: 1440                 # 24 hours
+    query: |
+      // Query against gold Delta table via Log Analytics linked workspace
+      AzureDiagnostics
+      | where Category == "SparkSQL"
+        and Resource contains "prod"
+      | where QueryText has "agg_orders_daily"
+        and QueryText has "cancellation_rate_pct > 20"
+    threshold:
+      operator: GreaterThan
+      value: 0
+    action_group_id: "${action_group_id}"

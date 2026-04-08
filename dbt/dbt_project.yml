@@ -1,0 +1,68 @@
+# ============================================================
+# dbt Project — Lakehouse Framework
+# ============================================================
+# Covers Silver transformations and Gold aggregations.
+# Silver models: thin views/tables on top of DLT APPLY CHANGES output.
+# Gold models  : business-level aggregations and dimensional models.
+# ============================================================
+
+name: lakehouse_dbt
+version: "1.0.0"
+config-version: 2
+
+profile: lakehouse
+
+model-paths: ["models"]
+test-paths:  ["tests"]
+macro-paths: ["macros"]
+seed-paths:  ["seeds"]
+log-path:    "logs"
+target-path: "target"
+clean-targets: ["target", "dbt_packages"]
+
+# ------------------------------------------------------------------
+# Model defaults per layer
+# ------------------------------------------------------------------
+models:
+  lakehouse_dbt:
+
+    silver:
+      +schema:       silver
+      +materialized: incremental
+      +incremental_strategy: merge
+      +on_schema_change: sync_all_columns
+      +file_format: delta
+      +tags: ["silver"]
+      +post-hook:
+        - "OPTIMIZE {{ this }} ZORDER BY ({{ config.get('unique_key') | join(', ') }})"
+
+    gold:
+      +schema:       gold
+      +materialized: table
+      +file_format:  delta
+      +tags: ["gold"]
+      +post-hook:
+        - "OPTIMIZE {{ this }}"
+
+# ------------------------------------------------------------------
+# Snapshot defaults (reserved for future SCD2 if needed)
+# ------------------------------------------------------------------
+snapshots:
+  lakehouse_dbt:
+    +target_schema: snapshots
+    +file_format:   delta
+
+# ------------------------------------------------------------------
+# Variable defaults (overridden per environment via --vars)
+# ------------------------------------------------------------------
+vars:
+  catalog:  "lakehouse_dev"
+  env:      "dev"
+
+# ------------------------------------------------------------------
+# Packages
+# ------------------------------------------------------------------
+# Run: dbt deps
+# packages.yml defines:
+#   - dbt-databricks
+#   - dbt-utils

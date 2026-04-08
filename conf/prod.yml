@@ -1,0 +1,26 @@
+# ============================================================
+# Environment Configuration — PROD
+# ============================================================
+
+variables:
+  workspace_host: "https://<prod-workspace>.azuredatabricks.net"
+  catalog: "lakehouse_prod"
+  env: "prod"
+  storage_account: "<prod-storage-account>"
+  adls_container: "lakehouse"
+  keyvault_scope: "kv-scope-prod"
+  dbt_cluster_id: "<prod-cluster-id>"
+  node_type: "Standard_DS4_v2"
+
+cluster_defaults: &cluster_defaults
+  spark_version: "14.3.x-scala2.12"
+  node_type_id: ${var.node_type}
+  autoscale:
+    min_workers: 3
+    max_workers: 10
+  spark_conf:
+    spark.databricks.delta.preview.enabled: "true"
+    spark.sql.catalog.${var.catalog}: "com.databricks.sql.catalog.DatabricksCatalog"
+  azure_attributes:
+    availability: "SPOT_WITH_FALLBACK_AZURE"
+    spot_bid_max_price: 100

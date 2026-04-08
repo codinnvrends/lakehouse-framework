@@ -1,0 +1,46 @@
+# ============================================================
+# Silver Layer — DLT Pipeline Bundle Config
+# ============================================================
+# Registered as a Databricks Asset Bundle pipeline resource.
+# Deploys a Delta Live Tables pipeline that reads from Bronze
+# Delta tables and applies CDC (APPLY CHANGES INTO) for SCD1.
+# ============================================================
+
+resources:
+  pipelines:
+    silver_dlt_pipeline:
+      name: "lakehouse-silver-${var.env}"
+      target: "${var.catalog}.silver"
+      catalog: "${var.catalog}"
+
+      configuration:
+        catalog:          "${var.catalog}"
+        env:              "${var.env}"
+        keyvault_scope:   "${var.keyvault_scope}"
+        storage_account:  "${var.storage_account}"
+        adls_container:   "${var.adls_container}"
+
+      libraries:
+        - notebook:
+            path: pipelines/silver/silver_transform.py
+
+      clusters:
+        - label: default
+          spark_version: "14.3.x-scala2.12"
+          node_type_id:  "${var.node_type}"
+          autoscale:
+            min_workers: 1
+            max_workers: 4
+          spark_conf:
+            spark.databricks.delta.preview.enabled: "true"
+
+      development: ${if var.env == "dev", true, false}
+      continuous: false
+      photon: false
+
+      notifications:
+        - email_recipients:
+            - "${var.alert_email}"
+          alerts:
+            - on_flow_failure
+            - on_update_failure

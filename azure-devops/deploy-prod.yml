@@ -1,0 +1,151 @@
+# ============================================================
+# Azure DevOps Pipeline — Deploy to Prod
+# ============================================================
+# Triggered manually or via release tag (v*.*.*).
+# Requires two-person approval before deployment.
+# Runs a smoke test (dbt test --select tag:gold) post-deploy.
+# ============================================================
+
+trigger:
+  tags:
+    include:
+      - v*.*.*
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  - group: lakehouse-prod-secrets
+  - name:  PYTHON_VERSION
+    value: "3.11"
+  - name:  DBT_TARGET
+    value: "prod"
+  - name:  DBT_CATALOG
+    value: "lakehouse_prod"
+
+stages:
+
+  # ── Stage 1: Pre-flight checks ──────────────────────────────────
+  - stage: PreFlight
+    displayName: "Pre-flight Checks"
+    jobs:
+      - job: Validate
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: $(PYTHON_VERSION)
+
+          - script: |
+              curl -fsSL https://raw.githubusercontent.com/databricks/setup-cli/main/install.sh | sh
+              databricks bundle validate --target prod
+            displayName: "DAB bundle validate — prod"
+            env:
+              DATABRICKS_HOST:  $(DATABRICKS_HOST_PROD)
+              DATABRICKS_TOKEN: $(DATABRICKS_TOKEN_PROD)
+
+          - script: |
+              pip install dbt-databricks
+              cd dbt
+              dbt deps
+              dbt compile \
+                --target prod \
+                --vars '{"catalog": "lakehouse_prod", "env": "prod"}'
+            displayName: "dbt compile — prod"
+            env:
+              DATABRICKS_HOST:      $(DATABRICKS_HOST_PROD)
+              DATABRICKS_TOKEN:     $(DATABRICKS_TOKEN_PROD)
+              DATABRICKS_HTTP_PATH: $(DATABRICKS_HTTP_PATH_PROD)
+
+  # ── Stage 2: Two-person approval ────────────────────────────────
+  - stage: Approval
+    displayName: "Production Approval (2-person)"
+    dependsOn: PreFlight
+    jobs:
+      - job: Approver1
+        pool: server
+        steps:
+          - task: ManualValidation@0
+            inputs:
+              notifyUsers: "$(APPROVER_1_EMAIL)"
+              instructions: "Primary approver: review and approve prod deployment."
+              onTimeout: reject
+            timeoutInMinutes: 1440
+
+      - job: Approver2
+        pool: server
+        dependsOn: Approver1
+        steps:
+          - task: ManualValidation@0
+            inputs:
+              notifyUsers: "$(APPROVER_2_EMAIL)"
+              instructions: "Secondary approver: final sign-off for prod deployment."
+              onTimeout: reject
+            timeoutInMinutes: 1440
+
+  # ── Stage 3: Deploy ─────────────────────────────────────────────
+  - stage: DeployProd
+    displayName: "Deploy — Prod"
+    dependsOn: Approval
+    condition: succeeded()
+    jobs:
+      - deployment: Deploy
+        displayName: "DAB bundle deploy (prod)"
+        environment: lakehouse-prod
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - task: UsePythonVersion@0
+                  inputs:
+                    versionSpec: $(PYTHON_VERSION)
+
+                - script: |
+                    curl -fsSL https://raw.githubusercontent.com/databricks/setup-cli/main/install.sh | sh
+                    databricks bundle deploy --target prod
+                  displayName: "DAB bundle deploy → prod"
+                  env:
+                    DATABRICKS_HOST:  $(DATABRICKS_HOST_PROD)
+                    DATABRICKS_TOKEN: $(DATABRICKS_TOKEN_PROD)
+
+                - script: |
+                    pip install dbt-databricks
+                    cd dbt
+                    dbt run \
+                      --target prod \
+                      --vars '{"catalog": "lakehouse_prod", "env": "prod"}'
+                  displayName: "dbt run → prod"
+                  env:
+                    DATABRICKS_HOST:      $(DATABRICKS_HOST_PROD)
+                    DATABRICKS_TOKEN:     $(DATABRICKS_TOKEN_PROD)
+                    DATABRICKS_HTTP_PATH: $(DATABRICKS_HTTP_PATH_PROD)
+
+  # ── Stage 4: Smoke Tests ─────────────────────────────────────────
+  - stage: SmokeTest
+    displayName: "Post-deploy Smoke Tests"
+    dependsOn: DeployProd
+    condition: succeeded()
+    jobs:
+      - job: DbtTest
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: $(PYTHON_VERSION)
+
+          - script: |
+              pip install dbt-databricks
+              cd dbt
+              dbt test \
+                --select tag:gold \
+                --target prod \
+                --vars '{"catalog": "lakehouse_prod", "env": "prod"}'
+            displayName: "dbt test — gold smoke test"
+            env:
+              DATABRICKS_HOST:      $(DATABRICKS_HOST_PROD)
+              DATABRICKS_TOKEN:     $(DATABRICKS_TOKEN_PROD)
+              DATABRICKS_HTTP_PATH: $(DATABRICKS_HTTP_PATH_PROD)
+
+          - task: PublishTestResults@2
+            inputs:
+              testResultsFiles: "dbt/target/junit/*.xml"
+              testRunTitle: "Smoke Tests — Prod"
+            condition: always()

@@ -1,0 +1,134 @@
+# ============================================================
+# Azure DevOps Pipeline — Deploy to Dev
+# ============================================================
+# Triggers on every push to feature/* or develop branches.
+# Steps:
+#   1. Install dependencies
+#   2. Run unit tests (lakehouse_utils)
+#   3. dbt compile + dbt test (dry-run)
+#   4. DAB bundle validate
+#   5. DAB bundle deploy (dev target)
+# ============================================================
+
+trigger:
+  branches:
+    include:
+      - develop
+      - feature/*
+
+pr:
+  branches:
+    include:
+      - develop
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  - group: lakehouse-dev-secrets        # Azure DevOps variable group
+  - name:  PYTHON_VERSION
+    value: "3.11"
+  - name:  DBT_TARGET
+    value: "dev"
+  - name:  DBT_CATALOG
+    value: "lakehouse_dev"
+
+stages:
+
+  # ── Stage 1: Validate & Test ────────────────────────────────────
+  - stage: Validate
+    displayName: "Validate & Unit Test"
+    jobs:
+      - job: UnitTest
+        displayName: "Python unit tests"
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: $(PYTHON_VERSION)
+
+          - script: |
+              pip install -e libs/[dev]
+            displayName: "Install lakehouse_utils"
+
+          - script: |
+              pip install pytest pytest-mock chispa
+              pytest libs/ -v --tb=short --junitxml=test-results/unit.xml
+            displayName: "Run unit tests"
+
+          - task: PublishTestResults@2
+            inputs:
+              testResultsFiles: "test-results/unit.xml"
+              testRunTitle: "Unit Tests — Dev"
+            condition: always()
+
+      - job: DbtCompile
+        displayName: "dbt compile (schema check)"
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: $(PYTHON_VERSION)
+
+          - script: |
+              pip install dbt-databricks dbt-utils
+              cd dbt && dbt deps
+            displayName: "Install dbt dependencies"
+
+          - script: |
+              cd dbt
+              dbt compile \
+                --target $(DBT_TARGET) \
+                --vars '{"catalog": "$(DBT_CATALOG)", "env": "dev"}'
+            displayName: "dbt compile"
+            env:
+              DATABRICKS_HOST:      $(DATABRICKS_HOST_DEV)
+              DATABRICKS_TOKEN:     $(DATABRICKS_TOKEN_DEV)
+              DATABRICKS_HTTP_PATH: $(DATABRICKS_HTTP_PATH_DEV)
+
+  # ── Stage 2: Deploy ─────────────────────────────────────────────
+  - stage: DeployDev
+    displayName: "Deploy — Dev"
+    dependsOn: Validate
+    condition: succeeded()
+    jobs:
+      - deployment: Deploy
+        displayName: "DAB bundle deploy (dev)"
+        environment: lakehouse-dev
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - task: UsePythonVersion@0
+                  inputs:
+                    versionSpec: $(PYTHON_VERSION)
+
+                - script: |
+                    curl -fsSL https://raw.githubusercontent.com/databricks/setup-cli/main/install.sh | sh
+                  displayName: "Install Databricks CLI"
+
+                - script: |
+                    databricks bundle validate --target dev
+                  displayName: "DAB bundle validate"
+                  env:
+                    DATABRICKS_HOST:  $(DATABRICKS_HOST_DEV)
+                    DATABRICKS_TOKEN: $(DATABRICKS_TOKEN_DEV)
+
+                - script: |
+                    databricks bundle deploy --target dev
+                  displayName: "DAB bundle deploy → dev"
+                  env:
+                    DATABRICKS_HOST:  $(DATABRICKS_HOST_DEV)
+                    DATABRICKS_TOKEN: $(DATABRICKS_TOKEN_DEV)
+
+                - script: |
+                    cd dbt
+                    dbt run \
+                      --target dev \
+                      --vars '{"catalog": "lakehouse_dev", "env": "dev"}'
+                    dbt test \
+                      --target dev \
+                      --vars '{"catalog": "lakehouse_dev", "env": "dev"}'
+                  displayName: "dbt run + test → dev"
+                  env:
+                    DATABRICKS_HOST:      $(DATABRICKS_HOST_DEV)
+                    DATABRICKS_TOKEN:     $(DATABRICKS_TOKEN_DEV)
+                    DATABRICKS_HTTP_PATH: $(DATABRICKS_HTTP_PATH_DEV)

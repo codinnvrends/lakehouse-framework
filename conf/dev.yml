@@ -1,0 +1,29 @@
+# ============================================================
+# Environment Configuration — DEV
+# ============================================================
+# All values here override the root databricks.yml for dev.
+# Secrets are never stored here — always via Key Vault scope.
+# ============================================================
+
+variables:
+  workspace_host: "https://<dev-workspace>.azuredatabricks.net"
+  catalog: "lakehouse_dev"
+  env: "dev"
+  storage_account: "<dev-storage-account>"
+  adls_container: "lakehouse"
+  keyvault_scope: "kv-scope-dev"
+  dbt_cluster_id: "<dev-cluster-id>"
+  node_type: "Standard_DS3_v2"
+
+# Dev-specific cluster overrides (smaller, cheaper)
+cluster_defaults: &cluster_defaults
+  spark_version: "14.3.x-scala2.12"
+  node_type_id: ${var.node_type}
+  autoscale:
+    min_workers: 1
+    max_workers: 3
+  spark_conf:
+    spark.databricks.delta.preview.enabled: "true"
+    spark.sql.catalog.${var.catalog}: "com.databricks.sql.catalog.DatabricksCatalog"
+  azure_attributes:
+    availability: "ON_DEMAND_AZURE"

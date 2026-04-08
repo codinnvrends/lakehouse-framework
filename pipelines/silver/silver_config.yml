@@ -1,0 +1,56 @@
+# ============================================================
+# Silver Layer — Table Configuration
+# ============================================================
+# Define all silver tables here. Each entry drives one DLT
+# APPLY CHANGES pipeline (SCD Type 1) automatically.
+# No code changes required to add a new silver table.
+#
+# Required fields per table:
+#   name          : silver table name (Unity Catalog)
+#   source_table  : source bronze table name
+#   primary_keys  : list of merge key columns
+#
+# Optional fields:
+#   sequence_by   : CDC ordering column (default: _ingestion_timestamp)
+#   except_columns: columns to exclude from target
+#   partition_by  : target partition columns
+# ============================================================
+
+tables:
+
+  - name: orders
+    source_table: orders_raw
+    primary_keys:
+      - order_id
+    sequence_by: _ingestion_timestamp
+    partition_by:
+      - order_date
+    except_columns:
+      - _source_file
+
+  - name: customers
+    source_table: customers_raw
+    primary_keys:
+      - customer_id
+    sequence_by: _ingestion_timestamp
+    except_columns:
+      - _source_file
+
+  - name: products
+    source_table: products_raw
+    primary_keys:
+      - product_id
+    sequence_by: _ingestion_timestamp
+    except_columns:
+      - _source_file
+
+  - name: order_items
+    source_table: order_items_raw
+    primary_keys:
+      - order_id
+      - line_item_id
+    sequence_by: _ingestion_timestamp
+    partition_by:
+      - order_date
+
+# ── Add new silver tables below following the same pattern ──────────

@@ -1,0 +1,66 @@
+# ============================================================
+# Databricks Asset Bundle — Root Configuration
+# ============================================================
+# This is the entry point for the entire lakehouse framework.
+# All environments, pipelines, and jobs are declared here.
+# Override values per environment in conf/<env>.yml
+# ============================================================
+
+bundle:
+  name: lakehouse_framework
+
+workspace:
+  host: ${var.workspace_host}
+
+variables:
+  workspace_host:
+    description: "Databricks workspace URL"
+  catalog:
+    description: "Unity Catalog name for this environment"
+  env:
+    description: "Environment name: dev | uat | prod"
+  storage_account:
+    description: "Azure ADLS Gen2 storage account name"
+  adls_container:
+    description: "ADLS container (e.g. lakehouse)"
+  keyvault_scope:
+    description: "Databricks secret scope backed by Azure Key Vault"
+  dbt_cluster_id:
+    description: "Cluster ID used to run dbt jobs"
+  node_type:
+    description: "Databricks node type for clusters"
+    default: "Standard_DS3_v2"
+
+# Include environment-specific overrides
+include:
+  - conf/${var.env}.yml
+
+# Include pipeline and workflow bundle definitions
+  - pipelines/silver/dlt_pipeline.yml
+  - pipelines/workflows/workflow_silver_gold.yml
+
+targets:
+  dev:
+    mode: development
+    default: true
+    variables:
+      env: dev
+      catalog: lakehouse_dev
+    workspace:
+      host: ${var.workspace_host}
+
+  uat:
+    mode: staging
+    variables:
+      env: uat
+      catalog: lakehouse_uat
+    workspace:
+      host: ${var.workspace_host}
+
+  prod:
+    mode: production
+    variables:
+      env: prod
+      catalog: lakehouse_prod
+    workspace:
+      host: ${var.workspace_host}

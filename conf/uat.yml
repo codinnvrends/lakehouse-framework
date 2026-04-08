@@ -1,0 +1,25 @@
+# ============================================================
+# Environment Configuration — UAT
+# ============================================================
+
+variables:
+  workspace_host: "https://<uat-workspace>.azuredatabricks.net"
+  catalog: "lakehouse_uat"
+  env: "uat"
+  storage_account: "<uat-storage-account>"
+  adls_container: "lakehouse"
+  keyvault_scope: "kv-scope-uat"
+  dbt_cluster_id: "<uat-cluster-id>"
+  node_type: "Standard_DS3_v2"
+
+cluster_defaults: &cluster_defaults
+  spark_version: "14.3.x-scala2.12"
+  node_type_id: ${var.node_type}
+  autoscale:
+    min_workers: 2
+    max_workers: 5
+  spark_conf:
+    spark.databricks.delta.preview.enabled: "true"
+    spark.sql.catalog.${var.catalog}: "com.databricks.sql.catalog.DatabricksCatalog"
+  azure_attributes:
+    availability: "ON_DEMAND_AZURE"
